@@ -1,0 +1,24 @@
+# Reverse proxy for InvenTree: serves static/media files and forwards everything else to gunicorn.
+:80 {
+	encode gzip
+
+	request_body {
+		max_size 100MB
+	}
+
+	handle_path /static/* {
+		root * /var/www/static
+		file_server
+	}
+
+	handle_path /media/* {
+		# Only authenticated InvenTree users may fetch uploaded files
+		forward_auth inventree-server:8000 {
+			uri /auth/
+		}
+		root * /var/www/media
+		file_server
+	}
+
+	reverse_proxy inventree-server:8000
+}

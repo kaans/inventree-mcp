@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "inventree": {
+      "command": "uv",
+      "args": ["run", "--directory", "C:/Projects/personal/inventree-mcp", "inventree-mcp"]
+    }
+  }
+}

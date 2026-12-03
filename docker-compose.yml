@@ -1,0 +1,91 @@
+# Local InvenTree stack: PostgreSQL + Redis + InvenTree server/worker + Caddy proxy.
+# Start:  docker compose up -d      UI:  http://localhost:${INVENTREE_HTTP_PORT:-8080}
+# First start runs DB migrations and creates the admin user from .env (takes a minute or two).
+
+name: inventree
+
+x-inventree-env: &inventree-env
+  INVENTREE_DB_ENGINE: postgresql
+  INVENTREE_DB_HOST: inventree-db
+  INVENTREE_DB_PORT: "5432"
+  INVENTREE_CACHE_ENABLED: "True"
+  INVENTREE_CACHE_HOST: inventree-cache
+  INVENTREE_CACHE_PORT: "6379"
+  INVENTREE_SITE_URL: http://localhost:${INVENTREE_HTTP_PORT:-8080}
+
+x-inventree: &inventree
+  image: inventree/inventree:${INVENTREE_TAG:-stable}
+  env_file: .env
+  environment: *inventree-env
+  volumes:
+    - inventree_data:/home/inventree/data
+  restart: unless-stopped
+
+services:
+  inventree-db:
+    image: postgres:17
+    container_name: inventree-db
+    environment:
+      POSTGRES_DB: ${INVENTREE_DB_NAME}
+      POSTGRES_USER: ${INVENTREE_DB_USER}
+      POSTGRES_PASSWORD: ${INVENTREE_DB_PASSWORD}
+      PGDATA: /var/lib/postgresql/data/pgdb
+    volumes:
+      - inventree_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${INVENTREE_DB_USER} -d ${INVENTREE_DB_NAME}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  inventree-cache:
+    image: redis:7-alpine
+    container_name: inventree-cache
+    restart: unless-stopped
+
+  inventree-server:
+    <<: *inventree
+    container_name: inventree-server
+    expose:
+      - "8000"
+    # Only the server runs migrations / collectstatic (INVENTREE_AUTO_UPDATE in .env)
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/', timeout=5)"]
+      interval: 10s
+      timeout: 10s
+      retries: 6
+      start_period: 600s
+    depends_on:
+      inventree-db:
+        condition: service_healthy
+      inventree-cache:
+        condition: service_started
+
+  inventree-worker:
+    <<: *inventree
+    container_name: inventree-worker
+    command: invoke worker
+    environment:
+      <<: *inventree-env
+      # Never run migrations from the worker as well - two processes migrating at once corrupt the update
+      INVENTREE_AUTO_UPDATE: "False"
+    depends_on:
+      inventree-server:
+        condition: service_healthy
+
+  inventree-proxy:
+    image: caddy:2-alpine
+    container_name: inventree-proxy
+    depends_on:
+      - inventree-server
+    ports:
+      - "${INVENTREE_HTTP_PORT:-8080}:80"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - inventree_data:/var/www:ro
+    restart: unless-stopped
+
+volumes:
+  inventree_db:
+  inventree_data:

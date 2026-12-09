@@ -2,6 +2,8 @@
 name = "inventree-mcp"
 version = "0.1.0"
 description = "MCP server that lets Claude manage parts, stock, projects and distributor data in InvenTree"
+license = "MIT"
+authors = [{ name = "Jens Saalmüller" }]
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -18,3 +20,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/inventree_mcp"]
+
+[project.urls]
+Homepage = "https://github.com/kaans/inventree-mcp"
+Repository = "https://github.com/kaans/inventree-mcp"

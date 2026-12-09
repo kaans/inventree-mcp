@@ -50,13 +50,20 @@ To pin a version, set `INVENTREE_TAG` in `.env`, for example `1.7.5`.
 
 ## 2. Configure the MCP server
 
-Requires [uv](https://docs.astral.sh/uv/) and Python ≥ 3.11.
+Requires [uv](https://docs.astral.sh/uv/). uv fetches Python ≥ 3.11 itself if needed. You don't need to clone
+this repository: `uvx` runs the server straight from GitHub.
 
-```bash
-cp mcp.env.example mcp.env
-```
+Settings come from environment variables (e.g. passed with `claude mcp add -e`) or from an env file. The server
+reads the first one it finds:
 
-Set `INVENTREE_TOKEN` in `mcp.env`. To create one, open the InvenTree UI → user menu → *Account settings* →
+1. the file named in `INVENTREE_MCP_ENV_FILE`
+2. `~/.inventree-mcp/mcp.env` (recommended)
+3. `mcp.env` in the project root, if you run from a clone
+
+Environment variables win over the file. Copy [`mcp.env.example`](mcp.env.example) to one of these places to
+start.
+
+Set `INVENTREE_TOKEN`. To create one, open the InvenTree UI → user menu → *Account settings* →
 *API Tokens*. Alternatively, set `INVENTREE_USERNAME` / `INVENTREE_PASSWORD`. The server then creates a token
 once and caches it in `~/.inventree-mcp/`.
 
@@ -83,11 +90,14 @@ to match it. `import_part_from_distributor` creates the company with those names
 **Claude Code, available in every directory (recommended):**
 
 ```bash
-claude mcp add inventree --scope user -- uv run --directory C:/Projects/personal/inventree-mcp inventree-mcp
+claude mcp add inventree --scope user -- uvx --from git+https://github.com/kaans/inventree-mcp inventree-mcp
 ```
 
-**Claude Code, this project only:** the bundled `.mcp.json` already does this. Start `claude` in this
-folder and approve the server.
+To pass settings without an env file, add `-e INVENTREE_URL=... -e INVENTREE_TOKEN=...` before `--`.
+To pin a release, append a tag: `git+https://github.com/kaans/inventree-mcp@v0.1.0`.
+
+**Claude Code, from a clone of this repository:** the bundled `.mcp.json` runs the local checkout with
+`uv run inventree-mcp`. Start `claude` in the repository folder and approve the server.
 
 **Claude Desktop:** add this to `claude_desktop_config.json`:
 
@@ -95,12 +105,39 @@ folder and approve the server.
 {
   "mcpServers": {
     "inventree": {
-      "command": "uv",
-      "args": ["run", "--directory", "C:/Projects/personal/inventree-mcp", "inventree-mcp"]
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/kaans/inventree-mcp", "inventree-mcp"],
+      "env": {
+        "INVENTREE_URL": "http://localhost:8080",
+        "INVENTREE_TOKEN": "..."
+      }
     }
   }
 }
 ```
+
+### Dev containers
+
+Inside a container, `localhost` is the container itself, not your machine. If InvenTree runs on the host,
+use `http://host.docker.internal:8080`. Example `.devcontainer/devcontainer.json`:
+
+```jsonc
+{
+  "features": {
+    "ghcr.io/va-h/devcontainers-features/uv:1": {}
+  },
+  // Linux hosts need this for host.docker.internal; Docker Desktop provides it already
+  "runArgs": ["--add-host=host.docker.internal:host-gateway"],
+  "remoteEnv": {
+    "INVENTREE_URL": "http://host.docker.internal:8080",
+    "INVENTREE_TOKEN": "${localEnv:INVENTREE_TOKEN}"
+  },
+  "postCreateCommand": "claude mcp add inventree --scope user -- uvx --from git+https://github.com/kaans/inventree-mcp inventree-mcp"
+}
+```
+
+The token comes from `INVENTREE_TOKEN` on your host, so it never ends up in the repository. Alternatively,
+commit a `.mcp.json` with the `uvx` command to the project that uses the container.
 
 ## Tools
 

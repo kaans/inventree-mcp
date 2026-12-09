@@ -7,11 +7,22 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+def _env_file_candidates() -> list[Path]:
+    explicit = os.environ.get("INVENTREE_MCP_ENV_FILE")
+    if explicit:
+        return [Path(explicit).expanduser()]
+    return [
+        Path.home() / ".inventree-mcp" / "mcp.env",  # works for uvx / pip installs
+        Path(__file__).resolve().parents[2] / "mcp.env",  # source checkout (project root)
+    ]
+
+
 def load_env_file() -> None:
-    """Load KEY=VALUE lines from mcp.env (project root) or $INVENTREE_MCP_ENV_FILE.
+    """Load KEY=VALUE lines from the first existing env file: $INVENTREE_MCP_ENV_FILE,
+    ~/.inventree-mcp/mcp.env, or mcp.env in the project root of a source checkout.
     Variables already set in the environment win."""
-    path = Path(os.environ.get("INVENTREE_MCP_ENV_FILE") or Path(__file__).resolve().parents[2] / "mcp.env")
-    if not path.is_file():
+    path = next((p for p in _env_file_candidates() if p.is_file()), None)
+    if path is None:
         return
     for line in path.read_text(encoding="utf-8").splitlines():
         line = line.strip()

@@ -11,6 +11,12 @@ dependencies = [
     "httpx>=0.27",
 ]
 
+[dependency-groups]
+dev = [
+    "pytest>=9.2",
+    "pytest-asyncio>=1.5",
+]
+
 [project.scripts]
 inventree-mcp = "inventree_mcp.server:main"
 
@@ -24,3 +30,8 @@ packages = ["src/inventree_mcp"]
 [project.urls]
 Homepage = "https://github.com/kaans/inventree-mcp"
 Repository = "https://github.com/kaans/inventree-mcp"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]

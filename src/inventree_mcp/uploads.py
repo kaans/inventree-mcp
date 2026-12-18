@@ -57,14 +57,14 @@ def check_upload_path(
         raise UploadRefused(
             f"{path}: outside the upload folders ({allowed}); see INVENTREE_MCP_UPLOAD_DIRS"
         )
-    below = resolved.parts[len(root.parts):]
-    if any(part.startswith(".") for part in below):
-        raise UploadRefused(f"{path}: files in dot folders and dot files are never uploaded")
-
     if any(_is_within(resolved, Path(d).expanduser().resolve()) for d in protected_dirs) or any(
         _norm(resolved) == _norm(Path(f).expanduser().resolve()) for f in protected_files
     ):
         raise UploadRefused(f"{path}: the server's token cache and env files are never uploaded")
+
+    below = resolved.parts[len(root.parts):]
+    if any(part.startswith(".") for part in below):
+        raise UploadRefused(f"{path}: files in dot folders and dot files are never uploaded")
 
     size = resolved.stat().st_size
     if size > max_bytes:

@@ -67,6 +67,21 @@ Set `INVENTREE_TOKEN`. To create one, open the InvenTree UI → user menu → *A
 *API Tokens*. Alternatively, set `INVENTREE_USERNAME` / `INVENTREE_PASSWORD`. The server then creates a token
 once and caches it in `~/.inventree-mcp/`.
 
+### Uploading local files
+
+`upload_attachment` attaches a file from the machine the server runs on, such as a KiCad footprint or a
+STEP model, without its content passing through Claude. It reads only from these folders:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `INVENTREE_MCP_UPLOAD_DIRS` | the server's working directory | Folders it may read from, separated by `:` (Linux, macOS) or `;` (Windows). |
+| `INVENTREE_MCP_UPLOAD_MAX_MB` | `50` | Largest file it uploads. Keep it below the proxy's body limit (100 MB in the `Caddyfile`). |
+
+Symlinks are followed before the check. Files in dot folders (`.git`, `.ssh`…), dot files (`.env`), the
+token cache in `~/.inventree-mcp/` and the server's env files are always refused. A file whose name is
+already attached to the object is not uploaded again; `replace=true` deletes the old one first.
+`add_attachment(download=true)` follows the same rule.
+
 ### Distributor connectors (optional)
 
 | Distributor | Needs                                                                                   |
@@ -145,7 +160,7 @@ commit a `.mcp.json` with the `uvx` command to the project that uses the contain
 | --- | --- |
 | Overview & search | `inventory_overview`, `search_parts`, `get_part`, `find_similar_parts` |
 | Structure | `list_categories`, `create_category`, `list_locations`, `create_location` (nested paths like `Workshop/Shelf A/Box 3` are created automatically) |
-| Parts | `create_part`, `update_part`, `set_part_image`, `set_part_parameters`, `add_attachment` |
+| Parts | `create_part`, `update_part`, `set_part_image`, `set_part_parameters`, `add_attachment` (links and files from the internet), `upload_attachment` (files on the server's machine), `list_attachments` |
 | Stock | `list_stock`, `add_stock`, `adjust_stock` (count / add / remove / transfer) |
 | Companies & offers | `list_companies`, `upsert_company` (description, website, logo), `add_supplier_part`, `set_price_breaks`, `update_availability` |
 | Distributors | `distributor_status`, `search_distributor`, `lookup_distributor_part`, `import_part_from_distributor`, `refresh_supplier_parts` |
@@ -174,6 +189,7 @@ Filter values understand units and ranges: `10k` = `10 kOhms`, `100nF` = `0.1 µ
   I have and tell me what to order and what it costs for 3 boards."
 - "Refresh prices and availability for all my Mouser parts and tell me what changed."
 - "Add Reichelt as a distributor with logo and description, and add their offer for part 12."
+- "Attach footprints/R_0603.kicad_mod and models/R_0603.step to part 12."
 
 ## How projects are modelled
 
@@ -194,6 +210,11 @@ The code is in `src/inventree_mcp/`:
 - `server.py`: the tools
 - `client.py`: the REST client
 - `similarity.py`: part matching
+- `uploads.py`: the rules for uploading local files
 - `distributors/`: Mouser, DigiKey, LCSC and Pollin connectors
+
+**Tests.** `uv run pytest` runs the unit tests and the tool tests, which talk to a mocked InvenTree
+(`httpx.MockTransport`), so no server is needed. The symlink tests are skipped on Windows unless
+developer mode allows creating symlinks.
 
 It was tested against InvenTree 1.7.5 (API v570).

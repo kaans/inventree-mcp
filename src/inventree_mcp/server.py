@@ -39,6 +39,9 @@ Good workflows:
 - find_distributor_alternatives finds substitutes/similar parts at distributors; combine it with
   find_similar_parts (own stock) when the user wants to reuse what they have.
 - project_status shows what a project needs, what is missing, and what buying the rest costs.
+- Attachments: files on this machine (KiCad footprints, STEP models...) go through upload_attachment;
+  links and files on the internet through add_attachment. list_attachments shows what is attached.
+  Neither adds a file whose name is already attached unless replace=true.
 """
 
 mcp = MCPServer("inventree", instructions=INSTRUCTIONS)

@@ -14,8 +14,9 @@ from mcp.server.mcpserver import MCPServer
 
 from . import similarity
 from .client import InvenTreeClient, InvenTreeError
-from .config import Settings
+from .config import Settings, protected_paths
 from .distributors import Distributor, DistributorError, DistributorPart, build_distributors
+from .uploads import check_file_name, check_upload_path, guess_content_type, same_file_name
 
 INSTRUCTIONS = """\
 Tools for an InvenTree inventory of electronic parts and hobby/maker projects.
@@ -733,6 +734,56 @@ async def list_attachments(target: AttachmentTarget, target_id: int) -> list[dic
     """List the files and links attached to a part/company/etc. A link has no name; link is the
     URL of a link or of the stored file."""
     return [_attachment_summary(a) for a in await _attachments(target, target_id)]
+
+
+def _file_result(a: dict[str, Any], replaced: bool, note: str | None = None) -> dict[str, Any]:
+    out = {
+        "attachment_id": a["pk"],
+        "file": _abs_url(a.get("attachment")),
+        "name": _stored_name(a),
+        "size": a.get("file_size"),
+        "replaced": replaced,
+    }
+    if note:
+        out["note"] = note
+    return out
+
+
+async def _attach_file(
+    target: str, target_id: int, name: str, content: bytes, content_type: str, comment: str, replace: bool
+) -> dict[str, Any]:
+    """Upload a file unless one with the same name is attached already; replace=true deletes
+    the existing ones first."""
+    existing = [a for a in await _attachments(target, target_id) if same_file_name(_stored_name(a), name)]
+    if existing and not replace:
+        return _file_result(existing[0], replaced=False, note="already attached")
+    for a in existing:
+        await api().delete(f"attachment/{a['pk']}/")
+    a = await api().upload_attachment(target, target_id, name, content, content_type, comment)
+    return _file_result(a, replaced=bool(existing))
+
+
+@mcp.tool()
+async def upload_attachment(
+    target: AttachmentTarget,
+    target_id: int,
+    path: str,
+    comment: str = "",
+    name: str | None = None,
+    replace: bool = False,
+) -> dict:
+    """Attach a file from this machine (e.g. a KiCad footprint or a STEP model) to a part/company/etc.
+    path must be inside INVENTREE_MCP_UPLOAD_DIRS. An attachment with the same file name is kept,
+    unless replace=true, which deletes it first."""
+    s = settings()
+    max_bytes = int(s.upload_max_mb * 1_000_000)
+    protected_dirs, protected_files = protected_paths()
+    file, _ = check_upload_path(path, s.upload_dirs, max_bytes, protected_dirs, protected_files)
+    name = check_file_name(name) if name else file.name
+    content = await asyncio.to_thread(file.read_bytes)
+    if len(content) > max_bytes:  # the file grew after the check
+        raise ValueError(f"{path}: over the limit of {s.upload_max_mb:g} MB (INVENTREE_MCP_UPLOAD_MAX_MB)")
+    return await _attach_file(target, target_id, name, content, guess_content_type(name), comment, replace)
 
 
 @mcp.tool()

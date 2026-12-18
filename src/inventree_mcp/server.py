@@ -8,6 +8,7 @@ import math
 import os
 import re
 from typing import Any, Literal
+from urllib.parse import unquote, urlparse
 
 from mcp.server.mcpserver import MCPServer
 
@@ -698,6 +699,40 @@ async def set_part_parameters(part_id: int, parameters: dict[str, str]) -> dict:
     Parameter templates are created automatically. Existing values are overwritten."""
     changed = await _set_parameters("part.part", part_id, parameters)
     return {"part_id": part_id, "changed": changed, "parameters": _param_dict(await _get_parameters("part.part", part_id))}
+
+
+AttachmentTarget = Literal["part", "company", "supplierpart", "manufacturerpart", "stockitem"]
+
+
+def _stored_name(a: dict[str, Any]) -> str | None:
+    """File name InvenTree stored for a file attachment; None for a link."""
+    if a.get("filename"):
+        return str(a["filename"]).replace("\\", "/").rsplit("/", 1)[-1]
+    if a.get("attachment"):
+        return unquote(urlparse(str(a["attachment"])).path.rsplit("/", 1)[-1]) or None
+    return None
+
+
+def _attachment_summary(a: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "attachment_id": a.get("pk"),
+        "name": _stored_name(a),
+        "link": a.get("link") or _abs_url(a.get("attachment")),
+        "comment": a.get("comment") or "",
+        "size": a.get("file_size") or None,
+        "uploaded": a.get("upload_date"),
+    }
+
+
+async def _attachments(target: str, target_id: int) -> list[dict]:
+    return await api().list_all("attachment/", model_type=target, model_id=target_id)
+
+
+@mcp.tool()
+async def list_attachments(target: AttachmentTarget, target_id: int) -> list[dict]:
+    """List the files and links attached to a part/company/etc. A link has no name; link is the
+    URL of a link or of the stored file."""
+    return [_attachment_summary(a) for a in await _attachments(target, target_id)]
 
 
 @mcp.tool()

@@ -788,20 +788,22 @@ async def upload_attachment(
 
 @mcp.tool()
 async def add_attachment(
-    target: Literal["part", "company", "supplierpart", "manufacturerpart", "stockitem"],
+    target: AttachmentTarget,
     target_id: int,
     url: str,
     comment: str = "",
     download: bool = False,
+    replace: bool = False,
 ) -> dict:
     """Attach a link (e.g. datasheet, app note, product page) to a part/company/etc.
-    download=true stores a copy of the file in InvenTree instead of just the link."""
+    download=true stores a copy of the file in InvenTree instead of just the link; a file with the
+    same name is kept, unless replace=true, which deletes it first. For files on this machine use
+    upload_attachment."""
     if not download:
         a = await _add_link_attachment(target, target_id, url, comment)
         return {"attachment_id": a["pk"] if a else None, "note": None if a else "link already attached"}
     content, name, content_type = await api().download(url)
-    a = await api().upload_attachment(target, target_id, name, content, content_type, comment)
-    return {"attachment_id": a["pk"], "file": _abs_url(a.get("attachment"))}
+    return await _attach_file(target, target_id, name, content, content_type, comment, replace)
 
 
 # --------------------------------------------------------------------------- stock

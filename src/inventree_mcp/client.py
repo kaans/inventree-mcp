@@ -22,7 +22,8 @@ class InvenTreeError(RuntimeError):
 
 
 class InvenTreeClient:
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
+        """transport replaces the network for both HTTP clients (used by the tests)."""
         self.settings = settings
         self._token = settings.inventree_token
         self._http = httpx.AsyncClient(
@@ -31,12 +32,14 @@ class InvenTreeClient:
             verify=settings.verify_ssl,
             headers={"Accept": "application/json", "User-Agent": USER_AGENT},
             follow_redirects=True,
+            transport=transport,
         )
         # Separate client for downloading pictures etc. from the internet
         self._web = httpx.AsyncClient(
             timeout=30.0,
             follow_redirects=True,
             headers={"User-Agent": "Mozilla/5.0 (compatible; inventree-mcp/0.1)"},
+            transport=transport,
         )
 
     # ------------------------------------------------------------------ auth
@@ -161,6 +164,23 @@ class InvenTreeClient:
         if not content_type.startswith("image/"):
             raise InvenTreeError(f"URL did not return an image (content-type {content_type})")
         return await self.request("PATCH", path, files={"image": (name, content, content_type)})
+
+    async def upload_attachment(
+        self,
+        model_type: str,
+        model_id: int,
+        name: str,
+        content: bytes,
+        content_type: str,
+        comment: str = "",
+    ) -> dict:
+        """POST attachment/ as multipart; returns InvenTree's attachment record."""
+        return await self.request(
+            "POST",
+            "attachment/",
+            data={"model_type": model_type, "model_id": str(model_id), "comment": comment},
+            files={"attachment": (name, content, content_type)},
+        )
 
     async def aclose(self) -> None:
         await self._http.aclose()

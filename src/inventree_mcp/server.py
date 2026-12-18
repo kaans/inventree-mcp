@@ -714,11 +714,7 @@ async def add_attachment(
         a = await _add_link_attachment(target, target_id, url, comment)
         return {"attachment_id": a["pk"] if a else None, "note": None if a else "link already attached"}
     content, name, content_type = await api().download(url)
-    a = await api().request(
-        "POST", "attachment/",
-        data={"model_type": target, "model_id": str(target_id), "comment": comment},
-        files={"attachment": (name, content, content_type)},
-    )
+    a = await api().upload_attachment(target, target_id, name, content, content_type, comment)
     return {"attachment_id": a["pk"], "file": _abs_url(a.get("attachment"))}
 
 

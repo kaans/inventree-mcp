@@ -109,7 +109,7 @@ claude mcp add inventree --scope user -- uvx --from git+https://github.com/kaans
 ```
 
 To pass settings without an env file, add `-e INVENTREE_URL=... -e INVENTREE_TOKEN=...` before `--`.
-To pin a release, append a tag: `git+https://github.com/kaans/inventree-mcp@v0.1.0`.
+To pin a release, append a tag: `git+https://github.com/kaans/inventree-mcp@v0.2.0`.
 
 **Claude Code, from a clone of this repository:** the bundled `.mcp.json` runs the local checkout with
 `uv run inventree-mcp`. Start `claude` in the repository folder and approve the server.

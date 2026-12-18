@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from .config import Settings
+from .config import STATE_DIR, Settings
 
 USER_AGENT = "inventree-mcp/0.1"
 
@@ -47,7 +47,7 @@ class InvenTreeClient:
         key = hashlib.sha256(
             f"{self.settings.inventree_url}|{self.settings.inventree_username}".encode()
         ).hexdigest()[:16]
-        return Path.home() / ".inventree-mcp" / f"token-{key}"
+        return STATE_DIR / f"token-{key}"
 
     async def _ensure_token(self) -> None:
         """Use INVENTREE_TOKEN, else a cached token, else create a named API token via login.

@@ -6,13 +6,15 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+STATE_DIR = Path.home() / ".inventree-mcp"  # token cache and the user's env file
+
 
 def _env_file_candidates() -> list[Path]:
     explicit = os.environ.get("INVENTREE_MCP_ENV_FILE")
     if explicit:
         return [Path(explicit).expanduser()]
     return [
-        Path.home() / ".inventree-mcp" / "mcp.env",  # works for uvx / pip installs
+        STATE_DIR / "mcp.env",  # works for uvx / pip installs
         Path(__file__).resolve().parents[2] / "mcp.env",  # source checkout (project root)
     ]
 
@@ -37,6 +39,20 @@ def _env(name: str, default: str | None = None) -> str | None:
     return value if value not in (None, "") else default
 
 
+def protected_paths() -> tuple[list[Path], list[Path]]:
+    """(folders, files) that hold the server's secrets and must never be uploaded:
+    the token cache folder and every env file the server could read."""
+    files = [*_env_file_candidates(), STATE_DIR / "mcp.env", Path(__file__).resolve().parents[2] / "mcp.env"]
+    return [STATE_DIR], list(dict.fromkeys(files))
+
+
+def _upload_dirs() -> tuple[Path, ...]:
+    raw = _env("INVENTREE_MCP_UPLOAD_DIRS")
+    if not raw:
+        return (Path.cwd(),)
+    return tuple(Path(d.strip()).expanduser() for d in raw.split(os.pathsep) if d.strip())
+
+
 @dataclass(frozen=True)
 class Settings:
     inventree_url: str
@@ -52,6 +68,8 @@ class Settings:
     digikey_currency: str
     lcsc_enabled: bool
     pollin_enabled: bool
+    upload_dirs: tuple[Path, ...] = ()
+    upload_max_mb: float = 50.0
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -70,4 +88,6 @@ class Settings:
             digikey_currency=_env("DIGIKEY_LOCALE_CURRENCY", "EUR") or "EUR",
             lcsc_enabled=(_env("LCSC_ENABLED", "true") or "true").lower() != "false",
             pollin_enabled=(_env("POLLIN_ENABLED", "true") or "true").lower() != "false",
+            upload_dirs=_upload_dirs(),
+            upload_max_mb=float(_env("INVENTREE_MCP_UPLOAD_MAX_MB", "50") or "50"),
         )

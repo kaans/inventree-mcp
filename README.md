@@ -176,6 +176,11 @@ front.
 `upload_attachment` is not offered in this mode unless you set `INVENTREE_MCP_UPLOAD_DIRS`: it reads files of the
 machine the server runs on.
 
+**Photos from the phone:** with `INVENTREE_MCP_PUBLIC_URL=https://<your host>` Claude gets the tool
+`create_upload_link`. It answers with a link to a page where you take or choose a photo for one part. The link is
+random (256 bits), works once and for 15 minutes, and needs no token, so `/upload/` must be reachable from the
+phone. Photos are shrunk and lose their metadata, such as the place. A restart of the server ends open links.
+
 **Connect Claude:** at <https://claude.ai/customize/connectors> add a custom connector with the URL
 `https://<your host>/mcp`, sign-in method *API key*, sent as *Authorization: Bearer*. It then works in the phone
 apps too. Claude connects from Anthropic's servers, so the address must be public.
@@ -185,7 +190,8 @@ apps too. Claude connects from Anthropic's servers, so the address must be publi
 `deploy/` has a Helm chart (Traefik, cert-manager) and the Argo CD app. CI publishes the image
 `ghcr.io/kaans/inventree-mcp:<commit>` for every commit on `main`. Host, addresses and issuer are in
 `deploy/charts/inventree-mcp/values.yaml`. The route lets in only
-[Anthropic's addresses](https://platform.claude.com/docs/en/api/ip-addresses), and only to `/mcp`.
+[Anthropic's addresses](https://platform.claude.com/docs/en/api/ip-addresses) to `/mcp`, and everyone to valid-looking
+upload links.
 
 ```bash
 kubectl create namespace inventree-mcp

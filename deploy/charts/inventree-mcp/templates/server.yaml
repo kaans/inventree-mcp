@@ -37,6 +37,8 @@ spec:
           env:
             - { name: INVENTREE_URL, value: {{ .Values.inventree.url | quote }} }
             - { name: INVENTREE_INTERNAL_URL, value: "http://{{ .Values.inventree.service }}.{{ .Values.inventree.namespace }}.svc" }
+            # Upload links start with it.
+            - { name: INVENTREE_MCP_PUBLIC_URL, value: "https://{{ .Values.route.host }}" }
           envFrom:
             - secretRef: { name: {{ .Values.secretName }} }
           readinessProbe:

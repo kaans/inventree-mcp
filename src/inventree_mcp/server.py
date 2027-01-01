@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import logging
 import math
@@ -1808,7 +1809,17 @@ async def inventree_api(
 
 
 def main() -> None:
-    mcp.run()
+    parser = argparse.ArgumentParser(prog="inventree-mcp", description="InvenTree MCP server")
+    parser.add_argument("--http", action="store_true", help="serve over HTTP at /mcp instead of stdio; needs INVENTREE_MCP_AUTH_TOKEN")
+    parser.add_argument("--host", default="127.0.0.1", help="address for --http (default: %(default)s)")
+    parser.add_argument("--port", type=int, default=8000, help="port for --http (default: %(default)s)")
+    args = parser.parse_args()
+    if args.http:
+        from .http_server import run_http
+
+        run_http(mcp, args.host, args.port)
+    else:
+        mcp.run()
 
 
 if __name__ == "__main__":

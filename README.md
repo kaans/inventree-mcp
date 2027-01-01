@@ -131,6 +131,11 @@ To pin a release, append a tag: `git+https://github.com/kaans/inventree-mcp@v0.2
 }
 ```
 
+### Claude on the phone and claude.ai
+
+These clients cannot start a program on your machine. They need the server at a public HTTPS address, see
+[Run it on a server](#4-run-it-on-a-server).
+
 ### Dev containers
 
 Inside a container, `localhost` is the container itself, not your machine. If InvenTree runs on the host,
@@ -153,6 +158,50 @@ use `http://host.docker.internal:8080`. Example `.devcontainer/devcontainer.json
 
 The token comes from `INVENTREE_TOKEN` on your host, so it never ends up in the repository. Alternatively,
 commit a `.mcp.json` with the `uvx` command to the project that uses the container.
+
+## 4. Run it on a server
+
+With `--http` the server answers at `http://<host>:<port>/mcp` (Streamable HTTP) instead of stdio:
+
+```bash
+export INVENTREE_MCP_AUTH_TOKEN=$(openssl rand -hex 32)
+inventree-mcp --http --host 0.0.0.0 --port 8000
+```
+
+Every request needs `Authorization: Bearer <INVENTREE_MCP_AUTH_TOKEN>`; only `/healthz` answers without it. The
+server does not start without a token of at least 32 characters. Whoever has the token can do everything the
+InvenTree token can, so give that one to an InvenTree user with only the rights Claude needs, and put HTTPS in
+front.
+
+`upload_attachment` is not offered in this mode unless you set `INVENTREE_MCP_UPLOAD_DIRS`: it reads files of the
+machine the server runs on.
+
+**Connect Claude:** at <https://claude.ai/customize/connectors> add a custom connector with the URL
+`https://<your host>/mcp`, sign-in method *API key*, sent as *Authorization: Bearer*. It then works in the phone
+apps too. Claude connects from Anthropic's servers, so the address must be public.
+
+### Kubernetes with Argo CD
+
+`deploy/` has a Helm chart (Traefik, cert-manager) and the Argo CD app. CI publishes the image
+`ghcr.io/kaans/inventree-mcp:<commit>` for every commit on `main`. Host, addresses and issuer are in
+`deploy/charts/inventree-mcp/values.yaml`. The route lets in only
+[Anthropic's addresses](https://platform.claude.com/docs/en/api/ip-addresses), and only to `/mcp`.
+
+```bash
+kubectl create namespace inventree-mcp
+deploy/create-secret.sh <kube context> mcp.env      # the Secret, straight into the cluster, never in git
+kubectl apply -f deploy/argocd/project.yaml -f deploy/argocd/application.yaml
+# then sync the app in Argo CD
+```
+
+The token to enter in Claude:
+
+```bash
+kubectl -n inventree-mcp get secret inventree-mcp -o jsonpath='{.data.INVENTREE_MCP_AUTH_TOKEN}' | base64 -d
+```
+
+To deploy a change: push to `main`, wait for CI, sync. After a changed Secret:
+`kubectl -n inventree-mcp rollout restart deploy/inventree-mcp`.
 
 ## Tools
 
@@ -208,6 +257,7 @@ uv run inventree-mcp        # stdio MCP server
 The code is in `src/inventree_mcp/`:
 
 - `server.py`: the tools
+- `http_server.py`: HTTP mode and its access token
 - `client.py`: the REST client
 - `similarity.py`: part matching
 - `uploads.py`: the rules for uploading local files

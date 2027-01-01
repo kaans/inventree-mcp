@@ -1,0 +1,37 @@
+# In: nobody but Traefik, which runs on the host network; traffic from the node is always allowed.
+# Out: DNS, InvenTree, and HTTPS on the internet (distributors, pictures), nothing else of the
+# cluster or the VPN. Tools download from addresses they are given, so this matters.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: inventree-mcp
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: kube-system }
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+    - to:
+        - ipBlock: { cidr: {{ .Values.inventree.address }}/32 }
+      ports:
+        - { port: 443 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+      ports:
+        - { port: 443 }
+        - { port: 80 }

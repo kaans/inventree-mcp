@@ -1,0 +1,4 @@
+apiVersion: v2
+name: inventree-mcp
+description: InvenTree MCP server over HTTP, behind Traefik
+version: 1.0.0

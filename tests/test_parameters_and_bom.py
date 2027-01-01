@@ -64,7 +64,7 @@ def inv(monkeypatch, tmp_path):
                     return forbidden
                 del db.bom[pk]
                 return httpx.Response(204)
-            if method == "POST" and body["sub_part"] not in db.parts:
+            if method == "POST" and not db.parts.get(body["sub_part"], {"component": False}).get("component", True):
                 return httpx.Response(400, json={"sub_part": ["does not exist"]})
             pk = pk or len(db.bom) + 1
             db.bom[pk] = {**db.bom.get(pk, {"pk": pk}), **body}
@@ -153,6 +153,12 @@ async def test_templates(inv):
         await call("create_parameter_template", name="RAM")
     inv.staff = True
     assert (await call("create_parameter_template", name="RAM", choices=["1", "2"]))["created"] is True
+
+
+async def test_set_bom_names_a_part_that_is_no_component(inv):
+    inv.parts[3]["component"] = False
+    r = await call("set_bom", part_id=4, items=[{"part_id": 3}, {"part_id": 1, "reference": "IC1"}])
+    assert "not marked as a component" in r["failed"]["3"] and r["added"] == [1]
 
 
 async def test_set_bom(inv):

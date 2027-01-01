@@ -26,11 +26,16 @@ class InvenTreeClient:
         """transport replaces the network for both HTTP clients (used by the tests)."""
         self.settings = settings
         self._token = settings.inventree_token
+        headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
+        if settings.inventree_internal_url:
+            # InvenTree answers only to the host names it knows.
+            public = httpx.URL(settings.inventree_url)
+            headers |= {"Host": public.netloc.decode(), "X-Forwarded-Proto": public.scheme}
         self._http = httpx.AsyncClient(
-            base_url=f"{settings.inventree_url}/api/",
+            base_url=f"{settings.inventree_internal_url or settings.inventree_url}/api/",
             timeout=30.0,
             verify=settings.verify_ssl,
-            headers={"Accept": "application/json", "User-Agent": USER_AGENT},
+            headers=headers,
             follow_redirects=True,
             transport=transport,
         )

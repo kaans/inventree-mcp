@@ -36,6 +36,7 @@ spec:
             - { name: http, containerPort: 8000 }
           env:
             - { name: INVENTREE_URL, value: {{ .Values.inventree.url | quote }} }
+            - { name: INVENTREE_INTERNAL_URL, value: "http://{{ .Values.inventree.service }}.{{ .Values.inventree.namespace }}.svc" }
           envFrom:
             - secretRef: { name: {{ .Values.secretName }} }
           readinessProbe:

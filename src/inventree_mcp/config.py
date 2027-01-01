@@ -70,6 +70,7 @@ class Settings:
     pollin_enabled: bool
     upload_dirs: tuple[Path, ...] = ()
     upload_max_mb: float = 50.0
+    inventree_internal_url: str | None = None  # where to connect, if not at inventree_url
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -90,4 +91,5 @@ class Settings:
             pollin_enabled=(_env("POLLIN_ENABLED", "true") or "true").lower() != "false",
             upload_dirs=_upload_dirs(),
             upload_max_mb=float(_env("INVENTREE_MCP_UPLOAD_MAX_MB", "50") or "50"),
+            inventree_internal_url=(_env("INVENTREE_INTERNAL_URL") or "").rstrip("/") or None,
         )

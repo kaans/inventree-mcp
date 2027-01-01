@@ -1839,6 +1839,17 @@ async def create_project(
 _BOM_FIELDS = ("quantity", "reference", "note", "optional")
 
 
+async def _why_not_on_bom(part_id: int) -> str | None:
+    """InvenTree says "does not exist" of a part that is merely not marked as a component."""
+    try:
+        part = await api().get(f"part/{part_id}/")
+    except (InvenTreeError, httpx.HTTPError):
+        return None
+    if part.get("component") is False:
+        return f"'{part.get('name')}' is not marked as a component in InvenTree, so it cannot be on a BOM"
+    return None
+
+
 async def _write_bom(assembly_id: int, items: list[dict[str, Any]], remove_others: bool = False) -> dict:
     """One line after the other: InvenTree takes no list here. A line that fails does not stop the rest."""
     for it in items:
@@ -1875,7 +1886,7 @@ async def _write_bom(assembly_id: int, items: list[dict[str, Any]], remove_other
                 await api().patch(f"bom/{old[0]['pk']}/", payload)
                 updated.append(sub)
         except (InvenTreeError, httpx.HTTPError, ValueError) as exc:
-            failed[str(sub)] = explain(exc)
+            failed[str(sub)] = await _why_not_on_bom(sub) or explain(exc)
     for sub in [s for s in lines if s not in wanted] if remove_others else []:
         try:
             for b in lines[sub]:

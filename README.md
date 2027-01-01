@@ -215,7 +215,7 @@ To deploy a change: push to `main`, wait for CI, sync. After a changed Secret:
 | --- | --- |
 | Overview & search | `inventory_overview`, `search_parts`, `get_part`, `find_similar_parts` |
 | Structure | `list_categories`, `create_category`, `list_locations`, `create_location` (nested paths like `Workshop/Shelf A/Box 3` are created automatically) |
-| Parts | `create_part`, `update_part`, `set_part_image`, `add_attachment` (links and files from the internet), `upload_attachment` (files on the server's machine), `list_attachments` |
+| Parts | `create_part`, `update_part`, `set_part_image`, `add_related_part` (e.g. a PCB and the finished product), `add_attachment` (links and files from the internet), `upload_attachment` (files on the server's machine), `list_attachments` |
 | Parameters | `set_part_parameters` and `list_part_parameters` (one part or many), `list_parameter_templates`, `create_parameter_template` (InvenTree allows this to staff users only; without it, values for existing templates are still set and the others reported) |
 | Stock | `list_stock`, `add_stock`, `adjust_stock` (count / add / remove / transfer) |
 | Companies & offers | `list_companies`, `upsert_company` (description, website, logo), `add_supplier_part`, `set_price_breaks`, `update_availability` |

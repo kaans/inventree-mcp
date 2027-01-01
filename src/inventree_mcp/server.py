@@ -44,6 +44,7 @@ Good workflows:
 - project_status shows what a project needs, what is missing, and what buying the rest costs.
 - Parameters: look names up with list_parameter_templates and reuse them; list_part_parameters shows for many
   parts at once what is set and what is missing; set_part_parameters takes many parts at once.
+- add_related_part links two parts that belong together, e.g. a PCB and the finished product.
 - set_bom sets the BOM of any part, e.g. a kit; add_parts_to_project does so for projects.
 - Attachments: files on this machine (KiCad footprints, STEP models...) go through upload_attachment;
   links and files on the internet through add_attachment. list_attachments shows what is attached.
@@ -402,8 +403,42 @@ async def get_part(part_id: int) -> dict:
             {"assembly_id": b["part"], "assembly": (b.get("part_detail") or {}).get("name"), "quantity": b["quantity"]}
             for b in used_in
         ],
+        "related_parts": [_related_summary(r, part_id) for r in await _related(part_id)],
     })
     return info
+
+
+async def _related(part_id: int) -> list[dict]:
+    return await api().list_all("part/related/", part=part_id, max_items=500)
+
+
+def _related_summary(r: dict[str, Any], part_id: int) -> dict[str, Any]:
+    """The other part of the relation, which InvenTree stores in either order."""
+    other = "part_2" if r["part_1"] == part_id else "part_1"
+    return {"part_id": r[other], "part": (r.get(f"{other}_detail") or {}).get("name"), "note": r.get("note") or None}
+
+
+@mcp.tool()
+async def add_related_part(part_id: int, related_part_id: int, note: str | None = None) -> dict:
+    """Mark two parts as related, e.g. a PCB and the finished product, or a connector and its counterpart. It
+    applies to both parts, so the order does not matter. note says how they are related. If they are related
+    already, only the note is updated. Use set_bom instead when one part is built from the other.
+    get_part shows the related parts."""
+    if part_id == related_part_id:
+        raise ValueError("A part cannot be related to itself")
+    if note and len(note) > 500:
+        raise ValueError("note is longer than 500 characters")
+    status = "unchanged"
+    relation = next((r for r in await _related(part_id) if related_part_id in (r["part_1"], r["part_2"])), None)
+    if relation is None:
+        relation = await api().post(
+            "part/related/", {"part_1": part_id, "part_2": related_part_id, "note": note or ""}
+        )
+        status = "added"
+    elif note is not None and note != (relation.get("note") or ""):
+        relation = await api().patch(f"part/related/{relation['pk']}/", {"note": note})
+        status = "note updated"
+    return {"part_id": part_id, "status": status, "related": _related_summary(relation, part_id)}
 
 
 @mcp.tool()

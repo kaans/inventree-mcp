@@ -19,7 +19,11 @@ USER_AGENT = "inventree-mcp/0.1"
 
 
 class InvenTreeError(RuntimeError):
-    pass
+    """status: InvenTree's HTTP status, if it answered."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 class _Pictures(HTMLParser):
@@ -141,7 +145,7 @@ class InvenTreeClient:
                 detail = resp.json()
             except ValueError:
                 detail = resp.text[:500]
-            raise InvenTreeError(f"{method} /api/{path} failed ({resp.status_code}): {detail}")
+            raise InvenTreeError(f"{method} /api/{path} failed ({resp.status_code}): {detail}", resp.status_code)
         if resp.status_code == 204 or not resp.content:
             return None
         return resp.json()

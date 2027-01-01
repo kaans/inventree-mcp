@@ -4,9 +4,12 @@ image:
   tag: ""
 
 inventree:
-  url: https://inventree.nbg-iot.de
-  # Where that host is reached from the pod: Traefik's address inside the VPN.
-  address: 10.100.0.1
+  url: https://inventree.nbg-iot.de        # for links, and the host name InvenTree expects
+  # Connected to inside the cluster: the server's firewall keeps pods away from the VPN address.
+  service: inventree
+  namespace: inventree
+  podLabels: { app: inventree }
+  podPort: 80
 
 # Secret with INVENTREE_TOKEN and INVENTREE_MCP_AUTH_TOKEN, optionally DIGIKEY_CLIENT_ID,
 # DIGIKEY_CLIENT_SECRET and MOUSER_API_KEY. Written by deploy/create-secret.sh, never in git.

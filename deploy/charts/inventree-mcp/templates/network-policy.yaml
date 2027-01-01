@@ -20,9 +20,12 @@ spec:
         - { port: 53, protocol: UDP }
         - { port: 53, protocol: TCP }
     - to:
-        - ipBlock: { cidr: {{ .Values.inventree.address }}/32 }
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: {{ .Values.inventree.namespace }} }
+          podSelector:
+            matchLabels: {{- toYaml .Values.inventree.podLabels | nindent 14 }}
       ports:
-        - { port: 443 }
+        - { port: {{ .Values.inventree.podPort }} }
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0

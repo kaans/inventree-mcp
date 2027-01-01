@@ -1817,7 +1817,7 @@ def main() -> None:
     if args.http:
         from .http_server import run_http
 
-        run_http(mcp, args.host, args.port)
+        run_http(mcp, args.host, args.port, api)
     else:
         mcp.run()
 

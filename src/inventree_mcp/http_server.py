@@ -12,6 +12,7 @@ from mcp.server.mcpserver import MCPServer
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from . import upload_links
 from .config import load_env_file
 
 MCP_PATH = "/mcp"
@@ -23,14 +24,15 @@ ASGIApp = Callable[[Scope, Callable[[], Awaitable[Any]], Callable[[Any], Awaitab
 
 
 class RequireBearerToken:
-    """Refuses every request without the access token, except the health check."""
+    """Refuses every request without the access token, except the health check and the upload links,
+    whose random address is their key."""
 
     def __init__(self, app: ASGIApp, token: str) -> None:
         self.app = app
         self._expected = f"Bearer {token}".encode()
 
     async def __call__(self, scope: Scope, receive: Any, send: Any) -> None:
-        if scope["type"] == "lifespan" or (scope["type"] == "http" and scope["path"] == HEALTH_PATH):
+        if scope["type"] == "lifespan" or (scope["type"] == "http" and _is_open(scope["path"])):
             await self.app(scope, receive, send)
             return
         if scope["type"] != "http":
@@ -43,15 +45,22 @@ class RequireBearerToken:
         await response(scope, receive, send)
 
 
+def _is_open(path: str) -> bool:
+    return path == HEALTH_PATH or path.startswith(upload_links.PREFIX)
+
+
 def _normalized(value: bytes) -> bytes:
     """The scheme is case-insensitive (RFC 9110), the token is not."""
     scheme, _, token = value.partition(b" ")
     return b"Bearer " + token.strip() if scheme.lower() == b"bearer" else value
 
 
-class _NoHealthChecks(logging.Filter):
+class _AccessLog(logging.Filter):
+    """Leaves out health checks, and upload links because their address is a key."""
+
     def filter(self, record: logging.LogRecord) -> bool:
-        return HEALTH_PATH not in record.getMessage()
+        message = record.getMessage()
+        return HEALTH_PATH not in message and upload_links.PREFIX not in message
 
 
 def auth_token() -> str:
@@ -65,7 +74,7 @@ def auth_token() -> str:
     return token
 
 
-def build_app(mcp: MCPServer, token: str, host: str = "127.0.0.1") -> ASGIApp:
+def build_app(mcp: MCPServer, token: str, host: str = "127.0.0.1", api: Callable[[], Any] | None = None) -> ASGIApp:
     # Without an explicit choice, the folder the server happens to run in would be readable remotely.
     if not os.environ.get("INVENTREE_MCP_UPLOAD_DIRS"):
         if any(t.name == "upload_attachment" for t in mcp._tool_manager.list_tools()):
@@ -78,10 +87,13 @@ def build_app(mcp: MCPServer, token: str, host: str = "127.0.0.1") -> ASGIApp:
         return JSONResponse({"status": "ok"})
 
     app.add_route(HEALTH_PATH, health, methods=["GET"])
+    public_url = os.environ.get("INVENTREE_MCP_PUBLIC_URL")
+    if public_url and api:
+        upload_links.install(app, mcp, api, public_url)
     return RequireBearerToken(app, token)
 
 
-def run_http(mcp: MCPServer, host: str, port: int) -> None:
-    app = build_app(mcp, auth_token(), host)
-    logging.getLogger("uvicorn.access").addFilter(_NoHealthChecks())
+def run_http(mcp: MCPServer, host: str, port: int, api: Callable[[], Any]) -> None:
+    app = build_app(mcp, auth_token(), host, api)
+    logging.getLogger("uvicorn.access").addFilter(_AccessLog())
     uvicorn.run(app, host=host, port=port, log_level="info", server_header=False)

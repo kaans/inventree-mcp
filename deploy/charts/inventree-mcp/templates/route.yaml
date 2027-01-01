@@ -27,6 +27,13 @@ spec:
         - name: limit
       services:
         - { name: inventree-mcp, port: 80 }
+    # Photos from the phone, from any address. The random part of the path is the key (upload_links.py).
+    - kind: Rule
+      match: Host(`{{ .host }}`) && PathRegexp(`^/upload/[A-Za-z0-9_-]{43}$`) && (Method(`GET`) || Method(`POST`))
+      middlewares:
+        - name: upload-limit
+      services:
+        - { name: inventree-mcp, port: 80 }
   tls:
     secretName: inventree-mcp-tls
 ---
@@ -50,4 +57,14 @@ spec:
     burst: 60
     sourceCriterion:
       requestHost: true
+---
+# For each address.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: upload-limit
+spec:
+  rateLimit:
+    average: 1
+    burst: 20
 {{- end }}

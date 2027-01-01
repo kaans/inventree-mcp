@@ -1,0 +1,27 @@
+image:
+  repository: ghcr.io/kaans/inventree-mcp
+  # Git commit whose image runs. Argo CD sets it to the commit it syncs (deploy/argocd/application.yaml).
+  tag: ""
+
+inventree:
+  url: https://inventree.nbg-iot.de
+  # Where that host is reached from the pod: Traefik's address inside the VPN.
+  address: 10.100.0.1
+
+# Secret with INVENTREE_TOKEN and INVENTREE_MCP_AUTH_TOKEN, optionally DIGIKEY_CLIENT_ID,
+# DIGIKEY_CLIENT_SECRET and MOUSER_API_KEY. Written by deploy/create-secret.sh, never in git.
+secretName: inventree-mcp
+
+route:
+  host: mcp.inventree.nbg-iot.de
+  entryPoint: websecure
+  issuer: letsencrypt-dns
+  # Where Claude's connectors call from: https://platform.claude.com/docs/en/api/ip-addresses
+  # All customers of Anthropic share these addresses, so the access token is still what protects it.
+  allowedSources:
+    - 160.79.104.0/21
+    - 153.61.216.0/21
+
+resources:
+  requests: { cpu: 10m, memory: 96Mi }
+  limits: { memory: 384Mi }

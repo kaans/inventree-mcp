@@ -1,0 +1,57 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: inventree-mcp
+spec:
+  selector:
+    app: inventree-mcp
+  ports:
+    - { name: http, port: 80, targetPort: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventree-mcp
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: inventree-mcp
+  template:
+    metadata:
+      labels:
+        app: inventree-mcp
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: server
+          image: "{{ .Values.image.repository }}:{{ required "image.tag (git commit of the image) is required" .Values.image.tag }}"
+          ports:
+            - { name: http, containerPort: 8000 }
+          env:
+            - { name: INVENTREE_URL, value: {{ .Values.inventree.url | quote }} }
+          envFrom:
+            - secretRef: { name: {{ .Values.secretName }} }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 15
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: tmp, emptyDir: { sizeLimit: 64Mi } }

@@ -1,0 +1,53 @@
+{{- with .Values.route }}
+# DNS-01, so the certificate does not depend on the public address being reachable.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: inventree-mcp
+spec:
+  secretName: inventree-mcp-tls
+  dnsNames:
+    - {{ .host }}
+  issuerRef:
+    kind: ClusterIssuer
+    name: {{ .issuer }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: inventree-mcp
+spec:
+  entryPoints:
+    - {{ .entryPoint }}
+  routes:
+    - kind: Rule
+      match: Host(`{{ .host }}`) && Path(`/mcp`)
+      middlewares:
+        - name: claude-only
+        - name: limit
+      services:
+        - { name: inventree-mcp, port: 80 }
+  tls:
+    secretName: inventree-mcp-tls
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: claude-only
+spec:
+  ipAllowList:
+    sourceRange:
+      {{- toYaml .allowedSources | nindent 6 }}
+---
+# For all callers together: Claude's addresses change from request to request.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: limit
+spec:
+  rateLimit:
+    average: 20
+    burst: 60
+    sourceCriterion:
+      requestHost: true
+{{- end }}

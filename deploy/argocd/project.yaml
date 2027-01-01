@@ -1,0 +1,16 @@
+# Fence around this app in the shared Argo CD: it comes from this repository only and can write to
+# its own namespace only.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: inventree-mcp
+  namespace: argocd
+spec:
+  description: InvenTree MCP server for claude.ai and the phone apps
+  sourceRepos:
+    - https://github.com/kaans/inventree-mcp.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: inventree-mcp
+  clusterResourceWhitelist:
+    - { group: "", kind: Namespace, name: inventree-mcp }

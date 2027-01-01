@@ -1,0 +1,28 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: inventree-mcp
+  namespace: argocd
+spec:
+  project: inventree-mcp
+  source:
+    repoURL: https://github.com/kaans/inventree-mcp.git
+    targetRevision: main
+    path: deploy/charts/inventree-mcp
+    helm:
+      parameters:
+        # CI tags the image with the full commit SHA, so a synced commit runs its own image.
+        - name: image.tag
+          value: $ARGOCD_APP_REVISION
+          forceString: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: inventree-mcp
+  syncPolicy:
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: restricted
+    # Synced by hand, like every app of this server.
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

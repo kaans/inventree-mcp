@@ -11,12 +11,11 @@ import re
 from typing import Any, Literal
 from urllib.parse import unquote, urlparse
 
-from mcp.server.mcpserver import MCPServer
-
 from . import similarity
 from .client import InvenTreeClient, InvenTreeError
 from .config import Settings, protected_paths
 from .distributors import Distributor, DistributorError, DistributorPart, build_distributors
+from .errors import ExplainingMCPServer
 from .uploads import check_file_name, check_upload_path, guess_content_type, same_file_name
 
 INSTRUCTIONS = """\
@@ -45,7 +44,7 @@ Good workflows:
   Neither adds a file whose name is already attached unless replace=true.
 """
 
-mcp = MCPServer("inventree", instructions=INSTRUCTIONS)
+mcp = ExplainingMCPServer("inventree", instructions=INSTRUCTIONS)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 _settings: Settings | None = None
@@ -693,7 +692,8 @@ async def update_part(
 
 @mcp.tool()
 async def set_part_image(part_id: int, image_url: str) -> dict:
-    """Download a picture from image_url and set it as the part's image."""
+    """Download a picture from image_url and set it as the part's image. Do not guess image URLs: if you
+    only know the product's web page, give that, and the answer lists the pictures on it to choose from."""
     part = await api().upload_image(f"part/{part_id}/", image_url)
     return {"part_id": part_id, "image": _abs_url(part.get("image"))}
 

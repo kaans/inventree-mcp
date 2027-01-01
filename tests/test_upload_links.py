@@ -81,6 +81,19 @@ async def test_two_uploads_at_once_store_one(site):
     assert codes.count(200) == 1 and len(site.inventree.saved) == 1
 
 
+async def test_log_says_where_the_time_went_but_not_the_link(site, caplog):
+    url = await site.link()
+    with caplog.at_level("INFO", logger="inventree_mcp"):
+        await site.client.post(url, content=photo(), headers={"X-Original-Bytes": "5000", "X-Prepare-Ms": "1 forged"})
+    assert "original 5000 bytes, prepared on the device in ? ms" in caplog.text
+    assert url.rsplit("/", 1)[1] not in caplog.text and "forged" not in caplog.text
+
+
+async def test_command_for_photos_from_the_chat(site):
+    result = (await site.mcp.call_tool("create_upload_link", {"part_id": 7})).content[0].text
+    assert re.search(r"curl -sS --data-binary @PHOTO.jpg -H 'Content-Type: image/jpeg' 'https://mcp.test/upload/[\w-]{43}'", result)
+
+
 async def test_attachment_with_comment(site):
     await site.client.post(await site.link(kind="attachment", comment="back side"), content=photo())
     assert site.inventree.saved[0][0] == "back side"
@@ -147,7 +160,7 @@ def test_photo_is_upright_small_and_without_metadata():
     assert b"PhoneMaker" in original
     result = clean_photo(original)
     with Image.open(io.BytesIO(result)) as img:
-        assert (img.format, img.size) == ("JPEG", (1500, 2000))
+        assert (img.format, img.size) == ("JPEG", (1200, 1600))
         assert not img.getexif()
     assert b"PhoneMaker" not in result and b"Exif" not in result
 

@@ -179,7 +179,9 @@ machine the server runs on.
 **Photos from the phone:** with `INVENTREE_MCP_PUBLIC_URL=https://<your host>` Claude gets the tool
 `create_upload_link`. It answers with a link to a page where you take or choose a photo for one part. The link is
 random (256 bits), works once and for 15 minutes, and needs no token, so `/upload/` must be reachable from the
-phone. Photos are shrunk and lose their metadata, such as the place. A restart of the server ends open links.
+phone. Photos are shrunk and lose their metadata, such as the place. Claude can also
+send a photo from the chat itself, if code execution is on and may reach this host (claude.ai > Settings > Capabilities;
+in an organization its owner allows the domain). The server logs how long each step of an upload took. A restart of the server ends open links.
 
 **Connect Claude:** at <https://claude.ai/customize/connectors> add a custom connector with the URL
 `https://<your host>/mcp`, sign-in method *API key*, sent as *Authorization: Bearer*. It then works in the phone

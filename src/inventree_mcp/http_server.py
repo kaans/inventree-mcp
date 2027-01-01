@@ -96,4 +96,8 @@ def build_app(mcp: MCPServer, token: str, host: str = "127.0.0.1", api: Callable
 def run_http(mcp: MCPServer, host: str, port: int, api: Callable[[], Any]) -> None:
     app = build_app(mcp, auth_token(), host, api)
     logging.getLogger("uvicorn.access").addFilter(_AccessLog())
+    log = logging.getLogger("inventree_mcp")
+    log.setLevel(logging.INFO)
+    if not logging.getLogger().handlers:
+        log.addHandler(logging.StreamHandler())
     uvicorn.run(app, host=host, port=port, log_level="info", server_header=False)

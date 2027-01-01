@@ -31,7 +31,7 @@ MAX_ATTEMPTS = 5
 MAX_BYTES = 25_000_000
 MAX_PIXELS = 60_000_000  # JPEG, decoded at a smaller size
 MAX_PIXELS_OTHER = 25_000_000  # needs 8 bytes of memory per pixel
-LONGEST_SIDE = 2000
+LONGEST_SIDE = 1600
 
 Kind = Literal["picture", "attachment"]
 
@@ -113,6 +113,12 @@ async def _read_body(request: Request) -> bytes:
     return bytes(body)
 
 
+def _number(request: Request, header: str) -> str:
+    """What the page reports, for the log. Anyone can send it, so only plain digits get through."""
+    value = request.headers.get(header, "")
+    return value if value.isascii() and value.isdigit() and len(value) < 12 else "?"
+
+
 def _page(title: str, body: str, script: str = "", status: int = 200) -> Response:
     nonce = secrets.token_urlsafe(16)
     html = f"""<!DOCTYPE html>
@@ -156,28 +162,47 @@ for (const id of ['camera', 'gallery']) $(id).addEventListener('change', e => {
   $('preview').src = shown = URL.createObjectURL(photo);
   $('preview').hidden = false; $('send').disabled = false; $('status').textContent = '';
 });
+const mb = n => (n / 1e6).toFixed(1) + ' MB';
 async function smaller(file) {
-  try {
-    const image = await createImageBitmap(file, {imageOrientation: 'from-image'});
-    const scale = Math.min(1, LONGEST / Math.max(image.width, image.height));
+  const ways = [() => createImageBitmap(file, {imageOrientation: 'from-image'}),
+    async () => { await $('preview').decode(); return $('preview'); }];
+  for (const way of ways) try {
+    const image = await way();
+    const width = image.naturalWidth || image.width, height = image.naturalHeight || image.height;
+    const scale = Math.min(1, LONGEST / Math.max(width, height));
     const canvas = document.createElement('canvas');
-    canvas.width = Math.round(image.width * scale); canvas.height = Math.round(image.height * scale);
+    canvas.width = Math.round(width * scale); canvas.height = Math.round(height * scale);
     const c = canvas.getContext('2d');
     c.fillStyle = '#fff'; c.fillRect(0, 0, canvas.width, canvas.height);
     c.drawImage(image, 0, 0, canvas.width, canvas.height);
-    return await new Promise(done => canvas.toBlob(b => done(b || file), 'image/jpeg', 0.9));
-  } catch { return file; }
+    if (image.close) image.close();
+    const small = await new Promise(done => canvas.toBlob(done, 'image/jpeg', 0.85));
+    if (small) return small;
+  } catch { /* the next way */ }
+  return file;
+}
+function send(body, prepared) {
+  return new Promise((done, failed) => {
+    const r = new XMLHttpRequest();
+    r.open('POST', location.pathname); r.responseType = 'json';
+    r.setRequestHeader('Content-Type', 'application/octet-stream');
+    r.setRequestHeader('X-Original-Bytes', photo.size); r.setRequestHeader('X-Prepare-Ms', prepared);
+    r.upload.onprogress = e => { if (e.lengthComputable)
+      $('status').textContent = 'Uploading ' + mb(e.total) + ': ' + Math.round(100 * e.loaded / e.total) + ' %'; };
+    r.upload.onload = () => { $('status').textContent = 'Saving in InvenTree…'; };
+    r.onload = () => done(r); r.onerror = failed; r.send(body);
+  });
 }
 $('send').addEventListener('click', async () => {
-  $('send').disabled = true; $('status').textContent = 'Uploading…';
+  const inputs = document.querySelectorAll('input');
+  $('send').disabled = true; inputs.forEach(i => i.disabled = true); $('status').textContent = 'Preparing the photo…';
   try {
-    const r = await fetch(location.pathname, {method: 'POST', body: await smaller(photo),
-      headers: {'Content-Type': 'application/octet-stream'}});
-    const answer = await r.json().catch(() => ({}));
-    if (r.ok) { $('form').hidden = true; $('status').textContent = 'Saved. You can close this page.'; return; }
-    $('status').textContent = answer.error || 'The upload failed (' + r.status + ').';
+    const start = performance.now(), body = await smaller(photo);
+    const r = await send(body, Math.round(performance.now() - start));
+    if (r.status === 200) { $('form').hidden = true; $('status').textContent = 'Saved. You can close this page.'; return; }
+    $('status').textContent = (r.response || {}).error || 'The upload failed (' + r.status + ').';
   } catch { $('status').textContent = 'No connection. Try again.'; }
-  $('send').disabled = false;
+  $('send').disabled = false; inputs.forEach(i => i.disabled = false);
 });
 """.replace("LONGEST", str(LONGEST_SIDE))
 
@@ -213,8 +238,18 @@ def install(app: Starlette, mcp: Any, api: Callable[[], Any], public_url: str, l
         link.attempts += 1
         try:
             async with one_at_a_time:
-                photo = await asyncio.to_thread(clean_photo, await _read_body(request))
+                start = time.monotonic()
+                body = await _read_body(request)
+                received = time.monotonic()
+                photo = await asyncio.to_thread(clean_photo, body)
+                cleaned = time.monotonic()
             await _save(api(), link, photo)
+            _log.info(
+                "Photo for part %s: original %s bytes, prepared on the device in %s ms; received %d bytes in %.1f s, "
+                "processed in %.1f s, saved %d bytes in InvenTree in %.1f s",
+                link.part_id, _number(request, "x-original-bytes"), _number(request, "x-prepare-ms"),
+                len(body), received - start, cleaned - received, len(photo), time.monotonic() - cleaned,
+            )
         except BadPhoto as exc:
             return JSONResponse({"error": str(exc)}, 400, headers=_HEADERS)
         except Exception:  # noqa: BLE001
@@ -231,19 +266,22 @@ def install(app: Starlette, mcp: Any, api: Callable[[], Any], public_url: str, l
     app.add_route(PREFIX + "{token}", page, methods=["GET", "POST"])
 
     async def create_upload_link(part_id: int, kind: Kind = "picture", comment: str = "") -> dict:
-        """Create a link with which the user adds a photo from their phone or computer to a part. Use it when
-        the user wants to add their own photo: photos attached to the chat cannot be passed to a tool.
-        Show the user the full link. It works once and for 15 minutes. kind: "picture" sets the part's main
+        """Create a link with which a photo from the user's phone, computer or this chat gets to a part. It works
+        once and for 15 minutes. If the photo is attached to the chat and you can run code that finds it as a file,
+        upload it yourself with the returned command. If the file is missing or the network refuses, do not try
+        other ways: show the user the full link, which opens a page to take or choose the photo. kind: "picture" sets the part's main
         picture (tell the user if it replaces one), "attachment" adds the photo to the part's attachments."""
         part = await api().get(f"part/{part_id}/")
         replaces = kind == "picture" and bool(part.get("image"))
         token = links.create(part_id, str(part.get("name") or part_id), kind, comment[:250], replaces)
+        url = f"{public_url.rstrip('/')}{PREFIX}{token}"
         return {
-            "url": f"{public_url.rstrip('/')}{PREFIX}{token}",
+            "url": url,
             "part": part.get("name"),
             "kind": kind,
             "replaces_current_picture": replaces,
             "valid_minutes": LIFETIME // 60,
+            "upload_command": f"curl -sS --data-binary @PHOTO.jpg -H 'Content-Type: image/jpeg' '{url}'",
         }
 
     mcp.add_tool(create_upload_link)

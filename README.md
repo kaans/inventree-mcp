@@ -215,12 +215,14 @@ To deploy a change: push to `main`, wait for CI, sync. After a changed Secret:
 | --- | --- |
 | Overview & search | `inventory_overview`, `search_parts`, `get_part`, `find_similar_parts` |
 | Structure | `list_categories`, `create_category`, `list_locations`, `create_location` (nested paths like `Workshop/Shelf A/Box 3` are created automatically) |
-| Parts | `create_part`, `update_part`, `set_part_image`, `set_part_parameters`, `add_attachment` (links and files from the internet), `upload_attachment` (files on the server's machine), `list_attachments` |
+| Parts | `create_part`, `update_part`, `set_part_image`, `add_attachment` (links and files from the internet), `upload_attachment` (files on the server's machine), `list_attachments` |
+| Parameters | `set_part_parameters` and `list_part_parameters` (one part or many), `list_parameter_templates`, `create_parameter_template` (InvenTree allows this to staff users only; without it, values for existing templates are still set and the others reported) |
 | Stock | `list_stock`, `add_stock`, `adjust_stock` (count / add / remove / transfer) |
 | Companies & offers | `list_companies`, `upsert_company` (description, website, logo), `add_supplier_part`, `set_price_breaks`, `update_availability` |
 | Distributors | `distributor_status`, `search_distributor`, `lookup_distributor_part`, `import_part_from_distributor`, `refresh_supplier_parts` |
 | Distributor discovery | `search_distributor_by_parameters` (e.g. `{"capacitance": "100nF", "voltage": ">=25V", "package": "0603\|0805"}`), `list_distributor_filters`, `find_distributor_alternatives` |
 | Projects | `list_projects`, `create_project`, `add_parts_to_project`, `remove_parts_from_project`, `project_status` |
+| Bill of materials | `set_bom` for any part, such as a kit (removing lines needs the right to delete) |
 | Anything else | `inventree_api`, a raw REST call (build orders, purchase orders, settings…) |
 
 ### Searching distributors by properties and for alternatives

@@ -11,11 +11,14 @@ import re
 from typing import Any, Literal
 from urllib.parse import unquote, urlparse
 
+import httpx
+
+from . import parameters as part_parameters
 from . import similarity
 from .client import InvenTreeClient, InvenTreeError
 from .config import Settings, protected_paths
 from .distributors import Distributor, DistributorError, DistributorPart, build_distributors
-from .errors import ExplainingMCPServer
+from .errors import ExplainingMCPServer, explain
 from .uploads import check_file_name, check_upload_path, guess_content_type, same_file_name
 
 INSTRUCTIONS = """\
@@ -39,6 +42,9 @@ Good workflows:
 - find_distributor_alternatives finds substitutes/similar parts at distributors; combine it with
   find_similar_parts (own stock) when the user wants to reuse what they have.
 - project_status shows what a project needs, what is missing, and what buying the rest costs.
+- Parameters: look names up with list_parameter_templates and reuse them; list_part_parameters shows for many
+  parts at once what is set and what is missing; set_part_parameters takes many parts at once.
+- set_bom sets the BOM of any part, e.g. a kit; add_parts_to_project does so for projects.
 - Attachments: files on this machine (KiCad footprints, STEP models...) go through upload_attachment;
   links and files on the internet through add_attachment. list_attachments shows what is attached.
   Neither adds a file whose name is already attached unless replace=true.
@@ -170,6 +176,22 @@ async def _resolve_category(category: int | str | None) -> int | None:
     return (await _ensure_tree_path(str(category), "part/category/"))["pk"]
 
 
+async def _find_category(category: int | str) -> int:
+    """Like _resolve_category, for tools that only read: creates nothing."""
+    if isinstance(category, int) or category.strip().isdigit():
+        return int(category)
+    path = "/".join(x.strip() for x in category.replace("\\", "/").split("/") if x.strip())
+    if path:
+        rows = await api().list_all("part/category/", search=path.split("/")[-1])
+        for key in ("pathstring", "name"):
+            hits = [r["pk"] for r in rows if str(r.get(key, "")).casefold() == path.casefold()]
+            if len(hits) == 1:
+                return hits[0]
+            if hits:
+                raise ValueError(f"Several categories are called '{category}'; give the full path or the id")
+    raise ValueError(f"Category '{category}' not found")
+
+
 async def _resolve_location(location: int | str | None) -> int | None:
     if location in (None, ""):
         return None
@@ -214,48 +236,11 @@ async def _ensure_company(
     return await api().post("company/", payload)
 
 
-async def _ensure_parameter_template(name: str, units: str = "") -> dict:
-    existing = await _find_by_name("parameter/template/", name)
-    if existing:
-        return existing
-    return await api().post("parameter/template/", {"name": name[:100], "units": units})
-
-
 async def _get_parameters(model_type: str, model_id: int) -> list[dict]:
-    return await api().list_all(
-        "parameter/", model_type=model_type, model_id=model_id, template_detail=True, max_items=500
-    )
+    return await part_parameters.read(api(), model_id, model_type)
 
 
-async def _set_parameters(model_type: str, model_id: int, parameters: dict[str, str]) -> list[str]:
-    existing = {p["template"]: p for p in await _get_parameters(model_type, model_id)}
-    changed = []
-    for name, value in parameters.items():
-        if value is None or str(value).strip() == "":
-            continue
-        template = await _ensure_parameter_template(name)
-        current = existing.get(template["pk"])
-        value = str(value)[:500]
-        if current:
-            if current.get("data") != value:
-                await api().patch(f"parameter/{current['pk']}/", {"data": value})
-                changed.append(name)
-        else:
-            await api().post(
-                "parameter/",
-                {"template": template["pk"], "model_type": model_type, "model_id": model_id, "data": value},
-            )
-            changed.append(name)
-    return changed
-
-
-def _param_dict(params: list[dict]) -> dict[str, str]:
-    out = {}
-    for p in params:
-        name = (p.get("template_detail") or {}).get("name")
-        if name:
-            out[name] = p.get("data")
-    return out
+_param_dict = part_parameters.as_dict
 
 
 async def _replace_price_breaks(supplier_part_id: int, breaks: list[tuple[float, float]], currency: str) -> None:
@@ -633,7 +618,9 @@ async def _enrich_part(
             warnings.append(f"datasheet not added: {e}")
     if parameters:
         try:
-            await _set_parameters("part.part", part_id, parameters)
+            templates = await part_parameters.Templates.load(api())
+            done = await part_parameters.write(api(), templates, part_id, parameters)
+            warnings += [f"parameter {name} not set: {why}" for name, why in done.get("failed", {}).items()]
         except Exception as e:  # noqa: BLE001
             warnings.append(f"parameters not fully set: {e}")
     return warnings
@@ -698,12 +685,155 @@ async def set_part_image(part_id: int, image_url: str) -> dict:
     return {"part_id": part_id, "image": _abs_url(part.get("image"))}
 
 
+MAX_PARTS = 100
+
+
 @mcp.tool()
-async def set_part_parameters(part_id: int, parameters: dict[str, str]) -> dict:
-    """Set parametric data on a part, e.g. {"Capacitance": "100nF", "Voltage": "50V", "Package": "0603"}.
-    Parameter templates are created automatically. Existing values are overwritten."""
-    changed = await _set_parameters("part.part", part_id, parameters)
-    return {"part_id": part_id, "changed": changed, "parameters": _param_dict(await _get_parameters("part.part", part_id))}
+async def set_part_parameters(
+    part_id: int | None = None,
+    parameters: dict[str, str] | None = None,
+    parts: list[dict[str, Any]] | None = None,
+    create_missing_templates: bool = True,
+) -> dict:
+    """Set parametric data, e.g. {"Capacitance": "100nF", "Voltage": "50V", "Package": "0603"}. Existing values
+    are overwritten. For one part give part_id and parameters, for several give
+    parts: [{"part_id": 12, "parameters": {"Capacitance": "100nF"}}, ...] (at most 100).
+    Names are those of parameter templates; look them up with list_parameter_templates to avoid
+    near-duplicates. A missing template is created if the user may do that (staff only). A value that
+    cannot be set is listed under "failed" with the reason; the others are stored all the same."""
+    if parts and (part_id is not None or parameters):
+        raise ValueError("Give either part_id and parameters, or parts")
+    jobs = parts or [{"part_id": part_id, "parameters": parameters}]
+    if len(jobs) > MAX_PARTS:
+        raise ValueError(f"At most {MAX_PARTS} parts in one call")
+    for job in jobs:
+        if not isinstance(job.get("part_id"), int) or not isinstance(job.get("parameters"), dict):
+            raise ValueError('Every part needs a part_id (number) and parameters ({"name": "value"})')
+    templates = await part_parameters.Templates.load(api())
+    results = []
+    for job in jobs:
+        entry: dict[str, Any] = {"part_id": job["part_id"]}
+        try:
+            entry["part"] = (await api().get(f"part/{job['part_id']}/")).get("name")
+            entry |= await part_parameters.write(
+                api(), templates, job["part_id"], job["parameters"], create_missing_templates
+            )
+            if not parts:
+                entry["parameters"] = _param_dict(await _get_parameters("part.part", job["part_id"]))
+        except (InvenTreeError, httpx.HTTPError) as exc:
+            if not parts:
+                raise
+            entry["error"] = explain(exc)
+        results.append(entry)
+    if not parts:
+        return results[0]
+    return {
+        "parts": results,
+        "parts_with_problems": [r["part_id"] for r in results if r.get("failed") or r.get("error")],
+    }
+
+
+@mcp.tool()
+async def list_part_parameters(
+    part_ids: list[int] | None = None,
+    category: int | str | None = None,
+    names: list[str] | None = None,
+    only_incomplete: bool = False,
+    limit: int = 50,
+    offset: int = 0,
+) -> dict:
+    """Read the parameters of several parts at once: those in part_ids, or all in a category (id or path, with
+    subcategories). Page with limit (at most 100) and offset. With names only these parameters are shown and
+    every part lists the "missing" ones; only_incomplete=true then leaves out parts that have them all."""
+    if (part_ids is None) == (category is None):
+        raise ValueError("Give either part_ids or category")
+    if only_incomplete and not names:
+        raise ValueError("only_incomplete needs names: the parameters every part should have")
+    limit, offset = max(1, min(limit, MAX_PARTS)), max(0, offset)
+    titles: dict[int, str | None] = {}
+    if part_ids is not None:
+        ids = list(dict.fromkeys(part_ids))
+        total = len(ids)
+        ids = ids[offset:offset + limit]
+    else:
+        rows, total = await api().list(
+            "part/", limit=limit, offset=offset, category=await _find_category(category), cascade=True, ordering="name"
+        )
+        ids = [r["pk"] for r in rows]
+        titles = {r["pk"]: r.get("name") for r in rows}
+    gate = asyncio.Semaphore(5)
+
+    async def read(part_id: int) -> dict[str, Any]:
+        async with gate:
+            try:
+                name = titles[part_id] if part_id in titles else (await api().get(f"part/{part_id}/")).get("name")
+                params = _param_dict(await _get_parameters("part.part", part_id))
+            except (InvenTreeError, httpx.HTTPError) as exc:
+                return {"part_id": part_id, "error": explain(exc)}
+        entry: dict[str, Any] = {"part_id": part_id, "part": name, "parameters": params}
+        if names:
+            have = {k.strip().casefold(): k for k in params}
+            shown = [have[n.strip().casefold()] for n in names if n.strip().casefold() in have]
+            entry["parameters"] = {k: params[k] for k in shown}
+            entry["missing"] = [n for n in names if n.strip().casefold() not in have]
+        return entry
+
+    found = await asyncio.gather(*(read(i) for i in ids))
+    result: dict[str, Any] = {
+        "parts_total": total,
+        "checked": len(ids),
+        "parts": [e for e in found if not only_incomplete or e.get("error") or e["missing"]],
+    }
+    if offset + len(ids) < total:
+        result["next_offset"] = offset + len(ids)
+    if names:
+        templates = await part_parameters.Templates.load(api())
+        unknown = {n: templates.similar(n) for n in names if templates.find(n) is None}
+        if unknown:
+            result["no_such_template_but_similar"] = unknown
+    return result
+
+
+@mcp.tool()
+async def list_parameter_templates(search: str | None = None, limit: int = 50, offset: int = 0) -> dict:
+    """Find parameter templates, the names set_part_parameters takes, e.g. search="Connectivity". Also finds
+    other spellings ("power watts" finds "Power (Watts)"), best match first. Without search all by name."""
+    templates = await part_parameters.Templates.load(api())
+    rows = templates.rows
+    if search:
+        order = {name: i for i, name in enumerate(templates.similar(search, n=len(rows)))}
+        rows = sorted((t for t in rows if t["name"] in order), key=lambda t: order[t["name"]])
+    offset = max(0, offset)
+    shown = ("units", "description", "choices", "checkbox")
+    return {
+        "count": len(rows),
+        "templates": [
+            {"id": t["pk"], "name": t["name"], **{k: t[k] for k in shown if t.get(k)},
+             **({"only_for": t["model_type"]} if t.get("model_type") else {}),
+             **({"disabled": True} if t.get("enabled") is False else {})}
+            for t in rows[offset:offset + max(1, min(limit, 500))]
+        ],
+    }
+
+
+@mcp.tool()
+async def create_parameter_template(
+    name: str, units: str = "", description: str = "", choices: list[str] | None = None, even_if_similar: bool = False
+) -> dict:
+    """Create a parameter template. Needs a staff user in InvenTree. Refuses a name that differs from an
+    existing one only in spaces, punctuation or case, unless even_if_similar=true. With units InvenTree accepts
+    only values it can convert to them, so leave them empty for text."""
+    if not name.strip():
+        raise ValueError("name is empty")
+    templates = await part_parameters.Templates.load(api())
+    existing = templates.find(name)
+    if existing:
+        return {"id": existing["pk"], "name": existing["name"], "created": False}
+    alike = templates.same_but_for_spelling(name)
+    if alike and not even_if_similar:
+        raise ValueError(f"There is already {', '.join(alike)}; use it, or set even_if_similar=true")
+    t = await templates.create(name, units, description, ",".join(choices or []))
+    return {"id": t["pk"], "name": t["name"], "created": True}
 
 
 AttachmentTarget = Literal["part", "company", "supplierpart", "manufacturerpart", "stockitem"]
@@ -1671,31 +1801,76 @@ async def create_project(
     return result
 
 
+_BOM_FIELDS = ("quantity", "reference", "note", "optional")
+
+
+async def _write_bom(assembly_id: int, items: list[dict[str, Any]], remove_others: bool = False) -> dict:
+    """One line after the other: InvenTree takes no list here. A line that fails does not stop the rest."""
+    for it in items:
+        if not str(it.get("part_id", "")).isdigit():
+            raise ValueError("Every item needs a part_id (number)")
+    wanted = [int(it["part_id"]) for it in items]
+    twice = sorted({p for p in wanted if wanted.count(p) > 1})
+    if twice:
+        raise ValueError(f"Parts given more than once: {twice}. Use one item with the total quantity")
+    if remove_others and not items:
+        raise ValueError("remove_others without items would empty the BOM")
+    assembly = await api().get(f"part/{assembly_id}/")
+    if not assembly.get("assembly"):
+        await api().patch(f"part/{assembly_id}/", {"assembly": True})
+    lines: dict[int, list[dict]] = {}
+    for b in await api().list_all("bom/", part=assembly_id, max_items=2000):
+        if b.get("part", assembly_id) == assembly_id:  # not the lines inherited from a template part
+            lines.setdefault(b["sub_part"], []).append(b)
+    added, updated, unchanged, removed = [], [], [], []
+    failed: dict[str, str] = {}
+    for sub, it in zip(wanted, items):
+        old = lines.get(sub, [])
+        payload = {k: it[k] for k in _BOM_FIELDS if it.get(k) is not None}
+        try:
+            if len(old) > 1:
+                raise ValueError("has several lines in this BOM; change them in InvenTree")
+            if not old:
+                new = await api().post("bom/", {"part": assembly_id, "sub_part": sub, "quantity": 1, **payload})
+                lines[sub] = [new]
+                added.append(sub)
+            elif all(old[0].get(k) == v for k, v in payload.items()):
+                unchanged.append(sub)
+            else:
+                await api().patch(f"bom/{old[0]['pk']}/", payload)
+                updated.append(sub)
+        except (InvenTreeError, httpx.HTTPError, ValueError) as exc:
+            failed[str(sub)] = explain(exc)
+    for sub in [s for s in lines if s not in wanted] if remove_others else []:
+        try:
+            for b in lines[sub]:
+                await api().delete(f"bom/{b['pk']}/")
+            del lines[sub]
+            removed.append(sub)
+        except (InvenTreeError, httpx.HTTPError) as exc:
+            failed[str(sub)] = f"not removed: {explain(exc)}"
+    result: dict[str, Any] = {"added": added, "updated": updated, "unchanged": unchanged}
+    if remove_others:
+        result["removed"] = removed
+    if failed:
+        result["failed"] = failed
+    return {**result, "bom_lines": sum(len(v) for v in lines.values())}
+
+
+@mcp.tool()
+async def set_bom(part_id: int, items: list[dict[str, Any]], remove_others: bool = False) -> dict:
+    """Set the bill of materials of any part, e.g. a kit or a module; it becomes an assembly. items:
+    [{"part_id": 12, "quantity": 4, "reference": "R1-R4", "note": "pull-ups", "optional": false}]. A part that is
+    on the BOM already gets its line updated. Other lines stay, unless remove_others=true (needs the right to
+    delete). Lines that fail are listed with the reason. project_status shows the BOM of any assembly."""
+    return {"part_id": part_id, **await _write_bom(part_id, items, remove_others)}
+
+
 @mcp.tool()
 async def add_parts_to_project(project_id: int, items: list[dict[str, Any]]) -> dict:
     """Add or update BOM lines of a project. items: [{"part_id": 12, "quantity": 4, "reference": "R1-R4",
     "note": "pull-ups", "optional": false}]. A part already on the BOM gets its line updated."""
-    project = await api().get(f"part/{project_id}/")
-    if not project.get("assembly"):
-        await api().patch(f"part/{project_id}/", {"assembly": True})
-    existing = {b["sub_part"]: b for b in await api().list_all("bom/", part=project_id, max_items=2000)}
-    added, updated = [], []
-    for it in items:
-        sub = int(it["part_id"])
-        payload = {
-            k: v for k, v in {
-                "quantity": it.get("quantity", 1), "reference": it.get("reference"),
-                "note": it.get("note"), "optional": it.get("optional"),
-            }.items() if v is not None
-        }
-        if sub in existing:
-            await api().patch(f"bom/{existing[sub]['pk']}/", payload)
-            updated.append(sub)
-        else:
-            b = await api().post("bom/", {"part": project_id, "sub_part": sub, **payload})
-            existing[sub] = b
-            added.append(sub)
-    return {"project_id": project_id, "added": added, "updated": updated, "bom_lines": len(existing)}
+    return {"project_id": project_id, **await _write_bom(project_id, items)}
 
 
 @mcp.tool()

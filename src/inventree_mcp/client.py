@@ -6,9 +6,10 @@ import hashlib
 import mimetypes
 import socket
 import time
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
 
@@ -19,6 +20,28 @@ USER_AGENT = "inventree-mcp/0.1"
 
 class InvenTreeError(RuntimeError):
     pass
+
+
+class _Pictures(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.urls: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        a = dict(attrs)
+        if tag == "meta" and (a.get("property") or a.get("name") or "").lower() in ("og:image", "twitter:image"):
+            self.urls.append(a.get("content") or "")
+        elif tag == "img":
+            self.urls += [a.get("data-src") or "", a.get("src") or ""]
+
+
+def page_pictures(html: str, page_url: str, limit: int = 30) -> list[str]:
+    """Addresses of the pictures on a web page, without inline ones and SVG (icons, logos)."""
+    parser = _Pictures()
+    parser.feed(html)
+    urls = (urljoin(page_url, u.strip()) for u in parser.urls if u.strip())
+    wanted = (u for u in urls if u.startswith(("http://", "https://")) and not urlparse(u).path.lower().endswith(".svg"))
+    return list(dict.fromkeys(wanted))[:limit]
 
 
 class InvenTreeClient:
@@ -164,8 +187,15 @@ class InvenTreeClient:
         return resp.content, name, content_type
 
     async def upload_image(self, path: str, image_url: str) -> Any:
-        """Download an image and attach it to the object at `path` (e.g. 'part/12/')."""
+        """Download an image and attach it to the object at `path` (e.g. 'part/12/').
+
+        For a web page it fails with the pictures on it, so that the caller can choose: the one a page
+        names for previews is often just the site's logo."""
         content, name, content_type = await self.download(image_url)
+        if content_type in ("text/html", "application/xhtml+xml"):
+            pictures = page_pictures(content.decode("utf-8", "replace"), str(image_url))
+            found = "Pictures on it, call again with the right one:\n" + "\n".join(pictures) if pictures else "It names no pictures."
+            raise InvenTreeError(f"{image_url} is a web page, not a picture. {found}")
         if not content_type.startswith("image/"):
             raise InvenTreeError(f"URL did not return an image (content-type {content_type})")
         return await self.request("PATCH", path, files={"image": (name, content, content_type)})
